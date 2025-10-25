@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hexfield Command</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hexfield Command</h1>
+      <p class="tagline">Two-player tactical skirmish on a 60×60 flat-top grid</p>
+    </div>
+    <button id="resetGameBtn" class="danger">Reset Match</button>
+  </header>
+
+  <main class="layout">
+    <section class="board-section">
+      <canvas id="boardCanvas" width="2400" height="2000" aria-label="Hex board" tabindex="0"></canvas>
+      <div class="board-hint">Tip: Scroll the panel if the full board does not fit on screen.</div>
+    </section>
+
+    <section class="sidebar">
+      <div class="panel" id="phasePanel">
+        <h2>Phase</h2>
+        <div class="phase-line"><strong>Stage:</strong> <span id="phaseLabel">Setup</span></div>
+        <div class="phase-line"><strong>Active player:</strong> <span id="activePlayerLabel">P1</span></div>
+        <div class="phase-line"><strong>Round:</strong> <span id="roundLabel">–</span> / 5</div>
+      </div>
+
+      <div class="panel" id="unitSelectionPanel">
+        <h2>Available Units</h2>
+        <p class="panel-hint">Select a unit, choose a facing, then click any empty hex to deploy.</p>
+        <div class="facing-picker">
+          <div class="facing-header">
+            <label for="facingInput">Facing</label>
+            <span id="facingValue">Dir 0 – North</span>
+          </div>
+          <input type="range" id="facingInput" min="0" max="5" step="1" value="0" />
+          <div class="facing-preview" aria-live="polite">
+            <div class="mini-hex">
+              <div class="mini-arrow" id="facingArrow" aria-hidden="true"></div>
+            </div>
+            <span id="facingDirLabel">North</span>
+          </div>
+        </div>
+        <div id="reserveUnits" class="reserve-list"></div>
+      </div>
+
+      <div class="panel" id="selectedUnitPanel">
+        <h2>Unit</h2>
+        <div id="selectedUnitInfo">No unit selected.</div>
+        <div class="action-buttons">
+          <button data-action="nothing">Hold / Rotate</button>
+          <button data-action="attack">Attack</button>
+          <button data-action="move">Move</button>
+          <button data-action="charge">Charge</button>
+        </div>
+        <button id="endActivationBtn" class="secondary">End Activation</button>
+      </div>
+
+      <div class="panel" id="scorePanel">
+        <h2>Scoreboard</h2>
+        <div class="scores">
+          <div><strong>P1</strong> <span id="scoreP1">0</span></div>
+          <div><strong>P2</strong> <span id="scoreP2">0</span></div>
+        </div>
+      </div>
+
+      <div class="panel" id="logPanel">
+        <h2>Events</h2>
+        <ol id="logList"></ol>
+      </div>
+
+      <details class="panel" open>
+        <summary>Quick Reference</summary>
+        <ul>
+          <li>Setup alternates: P1 places first, then P2, until all units are deployed.</li>
+          <li>P1 may rotate one unit freely after setup before the match begins.</li>
+          <li>Each of the 5 rounds: players alternate activating units. A unit activates once per round.</li>
+          <li>Actions: Hold (rotate only), Attack (front arc), Move, Charge (double move, single facing change, attack if possible).</li>
+          <li>Score equals total damage dealt. When a unit hits 0 life it is removed.</li>
+          <li>Movement overlays show every reachable hex plus the facings available there—match the facing slider to a highlighted dot before confirming.</li>
+        </ul>
+      </details>
+    </section>
+  </main>
+
+  <script src="game.js" type="module"></script>
+</body>
+</html>
