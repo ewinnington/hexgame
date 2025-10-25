@@ -1,8 +1,8 @@
 /* ===================== Constants & Helpers ===================== */
-const BOARD_COLS = 60;
-const BOARD_ROWS = 60;
+const BOARD_COLS = 40;
+const BOARD_ROWS = 40;
 const HEX_SIZE = 18; // radius in px
-const MAX_ROUNDS = 5;
+const MAX_ROUNDS = 8;
 const SQRT3 = Math.sqrt(3);
 
 const PLAYER_COLORS = {
