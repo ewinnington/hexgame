@@ -659,6 +659,24 @@ class HexRenderer {
     }
     ctx.fill();
     ctx.stroke();
+    
+    // Add grey overlay for activated units
+    if (unit.activatedRound && gameState.phase === 'main') {
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.6)';
+      ctx.beginPath();
+      if (unit.type === 'General') {
+        ctx.rect(-12, -12, 24, 24);
+      } else if (unit.type === 'Elite') {
+        ctx.moveTo(0, -15);
+        ctx.lineTo(14, 12);
+        ctx.lineTo(-14, 12);
+        ctx.closePath();
+      } else {
+        ctx.arc(0, 0, 13, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+    
     ctx.restore();
 
     this.drawFacingDot(unit);
@@ -695,13 +713,289 @@ class HexRenderer {
   }
 }
 
+/* ========================= AI Logic ========================= */
+class HexAI {
+  static async makeMove(gameState) {
+    if (aiThinking) return;
+    aiThinking = true;
+    
+    // Add a small delay for visual feedback
+    await new Promise(resolve => setTimeout(resolve, 600));
+    
+    if (gameState.phase === 'setup') {
+      this.handleSetup(gameState);
+    } else if (gameState.phase === 'main') {
+      this.handleMainPhase(gameState);
+    }
+    
+    aiThinking = false;
+  }
+  
+  static handleSetup(gameState) {
+    const reserve = gameState.reserveFor('P2');
+    if (reserve.length === 0) return;
+    
+    // Pick a random unit to deploy
+    const unit = reserve[Math.floor(Math.random() * reserve.length)];
+    
+    // Find a valid placement - prefer edges and corners
+    const validSpots = [];
+    for (let col = 0; col < BOARD_COLS; col++) {
+      for (let row = 0; row < BOARD_ROWS; row++) {
+        if (gameState.isWithinBoard(col, row) && !gameState.isOccupied(col, row)) {
+          const score = this.evaluatePlacementPosition(col, row);
+          validSpots.push({ col, row, score });
+        }
+      }
+    }
+    
+    if (validSpots.length === 0) return;
+    
+    // Sort by score and pick from top candidates
+    validSpots.sort((a, b) => b.score - a.score);
+    const topCandidates = validSpots.slice(0, Math.min(15, validSpots.length));
+    const spot = topCandidates[Math.floor(Math.random() * topCandidates.length)];
+    
+    // Choose a facing - prefer facing toward center or toward enemy units
+    const facing = this.chooseFacing(spot.col, spot.row, gameState);
+    
+    try {
+      gameState.placeUnit(unit.id, spot.col, spot.row, facing);
+      renderAll();
+    } catch (err) {
+      console.error('AI placement error:', err);
+    }
+  }
+  
+  static evaluatePlacementPosition(col, row) {
+    const centerCol = BOARD_COLS / 2;
+    const centerRow = BOARD_ROWS / 2;
+    const distToCenter = Math.abs(col - centerCol) + Math.abs(row - centerRow);
+    
+    // Prefer positions not too close to center but not at extreme edges
+    let score = 0;
+    if (distToCenter > 10 && distToCenter < 40) {
+      score += 50;
+    }
+    
+    // Small random factor for variety
+    score += Math.random() * 20;
+    
+    return score;
+  }
+  
+  static chooseFacing(col, row, gameState) {
+    const centerCol = BOARD_COLS / 2;
+    const centerRow = BOARD_ROWS / 2;
+    
+    // Find direction toward center
+    const { q, r } = offsetToAxial(col, row);
+    const centerAxial = offsetToAxial(Math.floor(centerCol), Math.floor(centerRow));
+    
+    const dq = centerAxial.q - q;
+    const dr = centerAxial.r - r;
+    
+    // Find closest direction to center
+    let bestDir = 0;
+    let bestDot = -Infinity;
+    
+    for (let dir = 0; dir < 6; dir++) {
+      const dirVec = DIRECTIONS[dir];
+      const dot = dirVec.q * dq + dirVec.r * dr;
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestDir = dir;
+      }
+    }
+    
+    return bestDir;
+  }
+  
+  static handleMainPhase(gameState) {
+    const availableUnits = gameState.unactivatedUnits('P2');
+    if (availableUnits.length === 0) return;
+    
+    // Evaluate all possible actions for all units
+    const actions = [];
+    
+    for (const unit of availableUnits) {
+      // Consider attack if possible
+      const attackTargets = getFrontTargets(unit);
+      if (attackTargets.length > 0) {
+        for (const target of attackTargets) {
+          const value = this.evaluateAttack(unit, target.unit, true);
+          actions.push({
+            type: 'attack',
+            unit,
+            target: target.unit,
+            value
+          });
+        }
+      }
+      
+      // Consider move + attack (charge)
+      const chargeNodes = getMovementNodes(unit, 'charge');
+      for (const node of chargeNodes) {
+        const tempUnit = { ...unit, col: node.col, row: node.row, facing: node.facing };
+        const chargeTargets = this.getFrontTargetsForPosition(tempUnit, gameState);
+        if (chargeTargets.length > 0) {
+          for (const target of chargeTargets) {
+            const value = this.evaluateAttack(tempUnit, target, false) + 10; // Bonus for aggressive move
+            actions.push({
+              type: 'charge',
+              unit,
+              node,
+              target,
+              value
+            });
+          }
+        }
+      }
+      
+      // Consider defensive moves
+      const moveNodes = getMovementNodes(unit, 'move');
+      if (moveNodes.length > 0) {
+        const sortedNodes = moveNodes.sort((a, b) => {
+          const scoreA = this.evaluateMovePosition(a.col, a.row, unit, gameState);
+          const scoreB = this.evaluateMovePosition(b.col, b.row, unit, gameState);
+          return scoreB - scoreA;
+        });
+        
+        if (sortedNodes.length > 0) {
+          const bestMove = sortedNodes[0];
+          actions.push({
+            type: 'move',
+            unit,
+            node: bestMove,
+            value: this.evaluateMovePosition(bestMove.col, bestMove.row, unit, gameState)
+          });
+        }
+      }
+      
+      // Always have the option to hold
+      actions.push({
+        type: 'hold',
+        unit,
+        value: 5 // Base value for holding
+      });
+    }
+    
+    // Sort by value and pick the best action
+    actions.sort((a, b) => b.value - a.value);
+    
+    if (actions.length === 0) return;
+    
+    const bestAction = actions[0];
+    this.executeAction(bestAction, gameState);
+  }
+  
+  static getFrontTargetsForPosition(unit, gameState) {
+    const arcs = [unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6];
+    const targets = [];
+    
+    arcs.forEach((dir) => {
+      const next = Pathfinder.forwardPosition(unit.col, unit.row, dir);
+      if (!next) return;
+      const occupantId = gameState.occupancy.get(makeKey(next.col, next.row));
+      if (!occupantId) return;
+      const occupant = gameState.getUnitById(occupantId);
+      if (occupant && occupant.owner !== unit.owner && occupant.alive) {
+        targets.push(occupant);
+      }
+    });
+    
+    return targets;
+  }
+  
+  static evaluateAttack(attacker, defender, stationary) {
+    const AV = attacker.stats.attack - defender.stats.defense;
+    let bonus = stationary ? 2 : 0;
+    const baseChance = 65 + AV * 5 + bonus;
+    
+    // Higher value for killing blows
+    const killBonus = (defender.currentLife === 1) ? 30 : 0;
+    
+    // Value target by their stats
+    const targetValue = defender.stats.attack + defender.stats.life * 10;
+    
+    return baseChance + killBonus + targetValue;
+  }
+  
+  static evaluateMovePosition(col, row, unit, gameState) {
+    let score = 0;
+    
+    // Check proximity to enemies
+    const neighbors = neighborsOf(col, row);
+    for (const neighbor of neighbors) {
+      const occupantId = gameState.occupancy.get(makeKey(neighbor.col, neighbor.row));
+      if (occupantId) {
+        const occupant = gameState.getUnitById(occupantId);
+        if (occupant && occupant.owner !== unit.owner && occupant.alive) {
+          score += 5; // Slight bonus for being near enemies
+        }
+      }
+    }
+    
+    // Check proximity to allies
+    for (const neighbor of neighbors) {
+      const occupantId = gameState.occupancy.get(makeKey(neighbor.col, neighbor.row));
+      if (occupantId) {
+        const occupant = gameState.getUnitById(occupantId);
+        if (occupant && occupant.owner === unit.owner && occupant.alive) {
+          score += 3; // Bonus for staying near allies
+        }
+      }
+    }
+    
+    return score;
+  }
+  
+  static executeAction(action, gameState) {
+    gameState.selectedUnitId = action.unit.id;
+    setSelectedUnit(action.unit);
+    
+    setTimeout(() => {
+      if (action.type === 'attack') {
+        resolveAttack(action.unit, action.target, { stationaryBonus: true });
+        gameState.finishActivation(action.unit);
+        setSelectedUnit(null);
+        renderAll();
+      } else if (action.type === 'charge') {
+        const facing = action.node.availableFacings[0] || action.node.facing;
+        gameState.moveUnit(action.unit, action.node.path, facing);
+        gameState.logEvent(`${action.unit.label} moved ${action.node.steps} hexes.`);
+        warmMovementCache(action.unit);
+        
+        setTimeout(() => {
+          resolveAttack(action.unit, action.target, { stationaryBonus: false });
+          gameState.finishActivation(action.unit);
+          setSelectedUnit(null);
+          renderAll();
+        }, 400);
+      } else if (action.type === 'move') {
+        const facing = action.node.availableFacings[0] || action.node.facing;
+        gameState.moveUnit(action.unit, action.node.path, facing);
+        gameState.logEvent(`${action.unit.label} moved ${action.node.steps} hexes.`);
+        warmMovementCache(action.unit);
+        gameState.finishActivation(action.unit);
+        setSelectedUnit(null);
+        renderAll();
+      } else if (action.type === 'hold') {
+        gameState.logEvent(`${action.unit.label} holds position.`);
+        gameState.finishActivation(action.unit);
+        setSelectedUnit(null);
+        renderAll();
+      }
+    }, 300);
+  }
+}
+
 /* ========================= UI Wiring ========================= */
 const elements = {
   phaseLabel: document.getElementById('phaseLabel'),
   activePlayerLabel: document.getElementById('activePlayerLabel'),
   roundLabel: document.getElementById('roundLabel'),
   reserveList: document.getElementById('reserveUnits'),
-  facingInput: document.getElementById('facingInput'),
   facingValue: document.getElementById('facingValue'),
   facingArrow: document.getElementById('facingArrow'),
   facingDirLabel: document.getElementById('facingDirLabel'),
@@ -712,8 +1006,13 @@ const elements = {
   scoreP1: document.getElementById('scoreP1'),
   scoreP2: document.getElementById('scoreP2'),
   canvas: document.getElementById('boardCanvas'),
-  resetBtn: document.getElementById('resetGameBtn')
+  resetBtn: document.getElementById('resetGameBtn'),
+  aiToggle: document.getElementById('aiToggle'),
+  prevUnitBtn: document.getElementById('prevUnitBtn'),
+  nextUnitBtn: document.getElementById('nextUnitBtn')
 };
+
+let currentFacingValue = 0;
 
 const gameState = new GameState();
 const renderer = new HexRenderer(elements.canvas);
@@ -727,13 +1026,16 @@ const interaction = {
   attackTargets: new Map()
 };
 
+let aiEnabled = false;
+let aiThinking = false;
+
 gameState.reset();
 movementCache.clear();
 renderAll();
 
 /* ------ UI helpers ------ */
 function updateFacingLabel() {
-  const dir = Number(elements.facingInput.value);
+  const dir = currentFacingValue;
   const name = FACING_NAMES[dir] || 'North';
   elements.facingValue.textContent = `Dir ${dir} – ${name}`;
   if (elements.facingDirLabel) {
@@ -745,8 +1047,47 @@ function updateFacingLabel() {
   }
 }
 
-elements.facingInput.addEventListener('input', updateFacingLabel);
 updateFacingLabel();
+
+// Add facing button controls
+const facingLeftBtn = document.getElementById('facingLeft');
+const facingRightBtn = document.getElementById('facingRight');
+
+if (facingLeftBtn) {
+  facingLeftBtn.addEventListener('click', () => {
+    currentFacingValue = (currentFacingValue + 5) % 6; // Rotate left
+    updateFacingLabel();
+  });
+}
+
+if (facingRightBtn) {
+  facingRightBtn.addEventListener('click', () => {
+    currentFacingValue = (currentFacingValue + 1) % 6; // Rotate right
+    updateFacingLabel();
+  });
+}
+
+// Add keyboard shortcuts for facing control
+document.addEventListener('keydown', (e) => {
+  // Only handle keys when not in an input field
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+    e.preventDefault();
+    currentFacingValue = (currentFacingValue + 5) % 6; // Rotate left
+    updateFacingLabel();
+  } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+    e.preventDefault();
+    currentFacingValue = (currentFacingValue + 1) % 6; // Rotate right
+    updateFacingLabel();
+  } else if (e.key === 'q' || e.key === 'Q') {
+    e.preventDefault();
+    cycleToPreviousUnit();
+  } else if (e.key === 'e' || e.key === 'E') {
+    e.preventDefault();
+    cycleToNextUnit();
+  }
+});
 
 function refreshSidebar() {
   elements.phaseLabel.textContent = gameState.phase;
@@ -754,6 +1095,12 @@ function refreshSidebar() {
   elements.roundLabel.textContent = gameState.round || '–';
   elements.scoreP1.textContent = gameState.scores.P1;
   elements.scoreP2.textContent = gameState.scores.P2;
+  
+  // Show AI thinking indicator
+  const aiThinkingEl = document.getElementById('aiThinking');
+  if (aiThinkingEl) {
+    aiThinkingEl.style.display = (aiEnabled && aiThinking && gameState.currentPlayer === 'P2') ? 'inline' : 'none';
+  }
 
   const reserve = gameState.phase === 'setup' ? gameState.reserveFor(gameState.currentPlayer) : [];
   elements.reserveList.innerHTML = '';
@@ -783,7 +1130,58 @@ function refreshSidebar() {
   });
 
   elements.endActivation.disabled = !canEndActivation();
+  
+  // Update unit navigation buttons
+  updateUnitNavigationButtons();
+  
   renderLog();
+}
+
+function updateUnitNavigationButtons() {
+  if (!elements.prevUnitBtn || !elements.nextUnitBtn) return;
+  
+  const currentUnit = getSelectedUnit();
+  if (!currentUnit || gameState.phase !== 'main') {
+    elements.prevUnitBtn.disabled = true;
+    elements.nextUnitBtn.disabled = true;
+    return;
+  }
+  
+  const myUnits = gameState.unitsFor(currentUnit.owner).filter(u => u.alive);
+  elements.prevUnitBtn.disabled = myUnits.length <= 1;
+  elements.nextUnitBtn.disabled = myUnits.length <= 1;
+}
+
+function cycleToPreviousUnit() {
+  cycleUnit(-1);
+}
+
+function cycleToNextUnit() {
+  cycleUnit(1);
+}
+
+function cycleUnit(direction) {
+  const currentUnit = getSelectedUnit();
+  if (!currentUnit || gameState.phase !== 'main') return;
+  
+  const myUnits = gameState.unitsFor(currentUnit.owner).filter(u => u.alive);
+  if (myUnits.length <= 1) return;
+  
+  const currentIndex = myUnits.findIndex(u => u.id === currentUnit.id);
+  if (currentIndex === -1) return;
+  
+  const nextIndex = (currentIndex + direction + myUnits.length) % myUnits.length;
+  const nextUnit = myUnits[nextIndex];
+  
+  setSelectedUnit(nextUnit);
+}
+
+if (elements.prevUnitBtn) {
+  elements.prevUnitBtn.addEventListener('click', cycleToPreviousUnit);
+}
+
+if (elements.nextUnitBtn) {
+  elements.nextUnitBtn.addEventListener('click', cycleToNextUnit);
 }
 
 function renderLog() {
@@ -935,6 +1333,15 @@ function renderAll() {
     path: interaction.pathPreview
   });
   refreshSidebar();
+  
+  // Trigger AI if enabled and it's P2's turn
+  if (aiEnabled && !aiThinking && gameState.currentPlayer === 'P2') {
+    if (gameState.phase === 'setup' || gameState.phase === 'main') {
+      setTimeout(() => {
+        HexAI.makeMove(gameState);
+      }, 500);
+    }
+  }
 }
 
 /* ------ Actions ------ */
@@ -957,6 +1364,15 @@ elements.resetBtn.addEventListener('click', () => {
   interaction.selectedReserve = null;
   setSelectedUnit(null);
 });
+
+if (elements.aiToggle) {
+  elements.aiToggle.addEventListener('change', (e) => {
+    aiEnabled = e.target.checked;
+    if (aiEnabled && gameState.currentPlayer === 'P2' && !aiThinking) {
+      HexAI.makeMove(gameState);
+    }
+  });
+}
 
 function handleAction(action) {
   const unit = getSelectedUnit();
@@ -991,7 +1407,7 @@ function handleAction(action) {
 }
 
 function applyHoldAction(unit) {
-  const desiredFacing = Number(elements.facingInput.value);
+  const desiredFacing = currentFacingValue;
   const allowed = unit.stats.facingChanges;
   const needed = rotationSteps(unit.facing, desiredFacing);
   if (needed > allowed) {
@@ -1041,7 +1457,7 @@ function beginMovementAction(unit, type) {
 }
 
 function concludeMove(unit, destinationNode) {
-  const desiredFacing = Number(elements.facingInput.value);
+  const desiredFacing = currentFacingValue;
   if (!destinationNode.availableFacings.includes(desiredFacing)) {
     alert('Selected facing not available on that destination. Adjust the facing slider to one of the highlighted dots.');
     return;
@@ -1121,7 +1537,7 @@ function adjacentAllyBonus(attacker, defender) {
 
 function selectMovementNode(targetInfo) {
   if (!targetInfo || !targetInfo.nodes.length) return null;
-  const desiredFacing = Number(elements.facingInput.value);
+  const desiredFacing = currentFacingValue;
   const exact = targetInfo.nodes.find((node) => node.availableFacings.includes(desiredFacing));
   if (exact) return exact;
   return targetInfo.nodes[0];
@@ -1155,7 +1571,7 @@ function handleSetupClick(hex) {
     return;
   }
   try {
-    const unit = gameState.placeUnit(reserveId, hex.col, hex.row, Number(elements.facingInput.value));
+    const unit = gameState.placeUnit(reserveId, hex.col, hex.row, currentFacingValue);
     interaction.selectedReserve = null;
     elements.reserveList.querySelectorAll('button').forEach((btn) => btn.classList.remove('selected'));
     setSelectedUnit(unit);
@@ -1170,7 +1586,7 @@ function handleBonusClick(hex) {
   const unit = gameState.getUnitById(occupantId);
   if (!unit || unit.owner !== 'P1') return;
   try {
-    gameState.applyInitiativeBonus(unit.id, Number(elements.facingInput.value));
+    gameState.applyInitiativeBonus(unit.id, currentFacingValue);
     setSelectedUnit(unit);
   } catch (err) {
     alert(err.message);

@@ -12,7 +12,13 @@
       <h1>Hexfield Command</h1>
       <p class="tagline">Two-player tactical skirmish on a 60×60 flat-top grid</p>
     </div>
-    <button id="resetGameBtn" class="danger">Reset Match</button>
+    <div class="header-controls">
+      <label class="ai-toggle-container">
+        <input type="checkbox" id="aiToggle" />
+        <span>P2 AI</span>
+      </label>
+      <button id="resetGameBtn" class="danger">Reset Match</button>
+    </div>
   </header>
 
   <main class="layout">
@@ -25,7 +31,7 @@
       <div class="panel" id="phasePanel">
         <h2>Phase</h2>
         <div class="phase-line"><strong>Stage:</strong> <span id="phaseLabel">Setup</span></div>
-        <div class="phase-line"><strong>Active player:</strong> <span id="activePlayerLabel">P1</span></div>
+        <div class="phase-line"><strong>Active player:</strong> <span id="activePlayerLabel">P1</span> <span id="aiThinking" class="ai-thinking-indicator" style="display: none;">🤖 Thinking...</span></div>
         <div class="phase-line"><strong>Round:</strong> <span id="roundLabel">–</span> / 5</div>
       </div>
 
@@ -34,22 +40,34 @@
         <p class="panel-hint">Select a unit, choose a facing, then click any empty hex to deploy.</p>
         <div class="facing-picker">
           <div class="facing-header">
-            <label for="facingInput">Facing</label>
-            <span id="facingValue">Dir 0 – North</span>
+            <label>Facing Direction</label>
+            <span id="facingValue" class="facing-value-badge">Dir 0 – North</span>
           </div>
-          <input type="range" id="facingInput" min="0" max="5" step="1" value="0" />
-          <div class="facing-preview" aria-live="polite">
-            <div class="mini-hex">
-              <div class="mini-arrow" id="facingArrow" aria-hidden="true"></div>
+          <div class="facing-preview-centered" aria-live="polite">
+            <div class="mini-hex-large">
+              <div class="mini-arrow-large" id="facingArrow" aria-hidden="true"></div>
             </div>
-            <span id="facingDirLabel">North</span>
           </div>
+          <div class="facing-labels-centered">
+            <span id="facingDirLabel" class="facing-dir-name">North</span>
+          </div>
+          <div class="facing-control-row">
+            <button type="button" class="facing-btn" id="facingLeft" title="Rotate left (counter-clockwise) - Left Arrow or A">◀ Rotate Left</button>
+            <button type="button" class="facing-btn" id="facingRight" title="Rotate right (clockwise) - Right Arrow or D">Rotate Right ▶</button>
+          </div>
+          <div class="facing-hint">Use ← → or A D keys</div>
         </div>
         <div id="reserveUnits" class="reserve-list"></div>
       </div>
 
       <div class="panel" id="selectedUnitPanel">
-        <h2>Unit</h2>
+        <div class="unit-header">
+          <h2>Unit</h2>
+          <div class="unit-navigation">
+            <button id="prevUnitBtn" class="nav-btn" title="Previous unit (Q)">◀</button>
+            <button id="nextUnitBtn" class="nav-btn" title="Next unit (E)">▶</button>
+          </div>
+        </div>
         <div id="selectedUnitInfo">No unit selected.</div>
         <div class="action-buttons">
           <button data-action="nothing">Hold / Rotate</button>
@@ -81,7 +99,8 @@
           <li>Each of the 5 rounds: players alternate activating units. A unit activates once per round.</li>
           <li>Actions: Hold (rotate only), Attack (front arc), Move, Charge (double move, single facing change, attack if possible).</li>
           <li>Score equals total damage dealt. When a unit hits 0 life it is removed.</li>
-          <li>Movement overlays show every reachable hex plus the facings available there—match the facing slider to a highlighted dot before confirming.</li>
+          <li>Movement overlays show every reachable hex plus the facings available there—match the facing buttons to a highlighted dot before confirming.</li>
+          <li><strong>Keyboard shortcuts:</strong> ← → or A/D to rotate facing, Q/E to cycle units. Units with grey overlay have already moved.</li>
         </ul>
       </details>
     </section>
