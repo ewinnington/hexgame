@@ -21,6 +21,49 @@ const DIRECTIONS = [
 
 const FACING_NAMES = ['North', 'North-East', 'South-East', 'South', 'South-West', 'North-West'];
 
+const SUPERPOWERS = {
+  none: {
+    id: 'none',
+    title: 'None',
+    description: 'No special ability. Play with standard rules.'
+  },
+  doubleStandard: {
+    id: 'doubleStandard',
+    title: 'Double Standard',
+    description: 'Once per turn, you can re-activate a Standard unit to take another turn.'
+  },
+  vampireElite: {
+    id: 'vampireElite',
+    title: 'Vampire Elite',
+    description: 'If an Elite causes damage, it gains a life point (can exceed starting life).'
+  },
+  drunkGeneral: {
+    id: 'drunkGeneral',
+    title: 'Drunk General',
+    description: 'On hold/rotate, the General can choose any direction without rotation limits.'
+  },
+  upset: {
+    id: 'upset',
+    title: 'Upset',
+    description: 'A one-use ability per game - force the opponent to skip their turn.'
+  },
+  artillery: {
+    id: 'artillery',
+    title: 'Artillery',
+    description: 'General has range 2-4 hexes in front arc but cannot attack adjacent. Cannot charge.'
+  },
+  ghostElites: {
+    id: 'ghostElites',
+    title: 'Ghost Elites',
+    description: 'Your Elites can move and charge through allies, but cannot stop on their hex.'
+  },
+  firstStrike: {
+    id: 'firstStrike',
+    title: 'First Strike',
+    description: 'Once per turn, one Standard unit will attack first if attacked by an enemy in its front arc and in contact.'
+  }
+};
+
 let BOARD_OFFSET_X = 0;
 let BOARD_OFFSET_Y = 0;
 
@@ -213,7 +256,7 @@ class Unit {
 
 class GameState {
   constructor() {
-    this.phase = 'setup'; // setup -> p1Bonus -> main -> ended
+    this.phase = 'powerSelect'; // powerSelect -> setup -> p1Bonus -> main -> ended
     this.currentPlayer = 'P1';
     this.round = 0;
     this.boardRevision = 0;
@@ -227,10 +270,12 @@ class GameState {
     this.log = [];
     this.selectedUnitId = null;
     this.pendingAction = null;
+    this.powers = { P1: null, P2: null };
+    this.powerUsed = { P1: {}, P2: {} };
   }
 
   reset() {
-    this.phase = 'setup';
+    this.phase = 'powerSelect';
     this.currentPlayer = 'P1';
     this.round = 0;
     this.boardRevision = 0;
@@ -244,11 +289,63 @@ class GameState {
     this.log = [];
     this.selectedUnitId = null;
     this.pendingAction = null;
-    this.logEvent('Board reset. P1 deploys first.');
+    this.powers = { P1: null, P2: null };
+    this.powerUsed = { P1: {}, P2: {} };
+    this.logEvent('Select superpowers to begin.');
   }
 
   bumpBoardRevision() {
     this.boardRevision += 1;
+  }
+
+  selectPower(player, powerId) {
+    if (this.phase !== 'powerSelect') throw new Error('Power selection is not available.');
+    this.powers[player] = powerId;
+    this.logEvent(`${player} selected ${SUPERPOWERS[powerId].title}.`);
+    
+    if (this.powers.P1 && this.powers.P2) {
+      this.phase = 'setup';
+      this.currentPlayer = 'P1';
+      this.logEvent('Powers selected. P1 deploys first.');
+    }
+  }
+
+  hasPower(player, powerId) {
+    return this.powers[player] === powerId;
+  }
+
+  canUsePower(player, powerId) {
+    if (!this.hasPower(player, powerId)) return false;
+    const power = SUPERPOWERS[powerId];
+    if (!power) return false;
+    
+    // Check if it's a one-use power that's been used
+    if (powerId === 'upset') {
+      return !this.powerUsed[player].upset;
+    }
+    if (powerId === 'doubleStandard') {
+      return !this.powerUsed[player].doubleStandardThisTurn;
+    }
+    if (powerId === 'firstStrike') {
+      return !this.powerUsed[player].firstStrikeThisTurn;
+    }
+    
+    return true;
+  }
+
+  usePower(player, powerId) {
+    if (powerId === 'upset') {
+      this.powerUsed[player].upset = true;
+    } else if (powerId === 'doubleStandard') {
+      this.powerUsed[player].doubleStandardThisTurn = true;
+    } else if (powerId === 'firstStrike') {
+      this.powerUsed[player].firstStrikeThisTurn = true;
+    }
+  }
+
+  resetTurnPowers(player) {
+    this.powerUsed[player].doubleStandardThisTurn = false;
+    this.powerUsed[player].firstStrikeThisTurn = false;
   }
 
   logEvent(text) {
@@ -354,6 +451,13 @@ class GameState {
     defender.currentLife -= damage;
     this.scores[attacker.owner] += damage;
     this.logEvent(`${attacker.label} dealt ${damage} damage to ${defender.label}.`);
+    
+    // Vampire Elite: Elite gains life when dealing damage
+    if (damage > 0 && attacker.type === 'Elite' && this.hasPower(attacker.owner, 'vampireElite')) {
+      attacker.currentLife += 1;
+      this.logEvent(`${attacker.label} gains 1 life from Vampire Elite (now ${attacker.currentLife}).`);
+    }
+    
     if (defender.currentLife <= 0) {
       defender.alive = false;
       this.occupancy.delete(makeKey(defender.col, defender.row));
@@ -369,6 +473,7 @@ class GameState {
     const selfReady = this.unactivatedUnits(unit.owner).length > 0;
     if (opponentReady) {
       this.currentPlayer = opponent;
+      this.resetTurnPowers(opponent);
     } else if (selfReady) {
       this.currentPlayer = unit.owner;
     } else {
@@ -387,6 +492,8 @@ class GameState {
     this.units.forEach((u) => {
       if (u.alive) u.resetForRound();
     });
+    this.resetTurnPowers('P1');
+    this.resetTurnPowers('P2');
     const p1Alive = this.unitsFor('P1').length > 0;
     const p2Alive = this.unitsFor('P2').length > 0;
     if (!p1Alive || !p2Alive) {
@@ -440,19 +547,39 @@ class Pathfinder {
 
       if (current.steps < maxSteps) {
         const forward = Pathfinder.forwardPosition(current.col, current.row, current.facing);
-        if (forward && Pathfinder.canEnter(forward, gameState)) {
-          const forwardState = {
-            col: forward.col,
-            row: forward.row,
-            facing: current.facing,
-            steps: current.steps + 1,
-            rotations: current.rotations,
-            parent: currentKey
-          };
-          const fKey = Pathfinder.stateKey(forwardState);
-          if (!visited.has(fKey)) {
-            visited.set(fKey, forwardState);
-            queue.push(forwardState);
+        if (forward) {
+          const canEnterResult = Pathfinder.canEnter(forward, gameState, unit);
+          if (canEnterResult === true) {
+            const forwardState = {
+              col: forward.col,
+              row: forward.row,
+              facing: current.facing,
+              steps: current.steps + 1,
+              rotations: current.rotations,
+              parent: currentKey
+            };
+            const fKey = Pathfinder.stateKey(forwardState);
+            if (!visited.has(fKey)) {
+              visited.set(fKey, forwardState);
+              queue.push(forwardState);
+            }
+          } else if (canEnterResult === 'passThrough') {
+            // Can pass through but not stop - only add if we can move further
+            if (current.steps + 1 < maxSteps) {
+              const forwardState = {
+                col: forward.col,
+                row: forward.row,
+                facing: current.facing,
+                steps: current.steps + 1,
+                rotations: current.rotations,
+                parent: currentKey
+              };
+              const fKey = Pathfinder.stateKey(forwardState);
+              if (!visited.has(fKey)) {
+                visited.set(fKey, forwardState);
+                queue.push(forwardState);
+              }
+            }
           }
         }
       }
@@ -508,9 +635,18 @@ class Pathfinder {
     return destination;
   }
 
-  static canEnter(pos, gameState) {
+  static canEnter(pos, gameState, unit = null) {
     const occupant = gameState.occupancy.get(makeKey(pos.col, pos.row));
     if (!occupant) return true;
+    
+    // Ghost Elites: Elites can pass through allies
+    if (unit && unit.type === 'Elite' && gameState.hasPower(unit.owner, 'ghostElites')) {
+      const occupantUnit = gameState.getUnitById(occupant);
+      if (occupantUnit && occupantUnit.owner === unit.owner) {
+        return 'passThrough'; // Special flag indicating can pass but not stop
+      }
+    }
+    
     return false;
   }
 
@@ -1009,7 +1145,17 @@ const elements = {
   resetBtn: document.getElementById('resetGameBtn'),
   aiToggle: document.getElementById('aiToggle'),
   prevUnitBtn: document.getElementById('prevUnitBtn'),
-  nextUnitBtn: document.getElementById('nextUnitBtn')
+  nextUnitBtn: document.getElementById('nextUnitBtn'),
+  powerModal: document.getElementById('powerSelectModal'),
+  p1PowerCards: document.getElementById('p1PowerCards'),
+  p2PowerCards: document.getElementById('p2PowerCards'),
+  confirmPowersBtn: document.getElementById('confirmPowersBtn'),
+  specialPowersPanel: document.getElementById('specialPowersPanel'),
+  doubleStandardBtn: document.getElementById('doubleStandardBtn'),
+  upsetBtn: document.getElementById('upsetBtn'),
+  powersDisplay: document.getElementById('powersDisplay'),
+  p1PowerLabel: document.getElementById('p1PowerLabel'),
+  p2PowerLabel: document.getElementById('p2PowerLabel')
 };
 
 let currentFacingValue = 0;
@@ -1023,7 +1169,8 @@ const interaction = {
   moveTargets: new Map(),
   highlightCells: [],
   pathPreview: null,
-  attackTargets: new Map()
+  attackTargets: new Map(),
+  selectedPowers: { P1: null, P2: null }
 };
 
 let aiEnabled = false;
@@ -1032,6 +1179,73 @@ let aiThinking = false;
 gameState.reset();
 movementCache.clear();
 renderAll();
+initPowerSelection();
+
+/* ------ Power Selection ------ */
+function initPowerSelection() {
+  const powers = Object.values(SUPERPOWERS);
+  
+  // Create cards for P1
+  elements.p1PowerCards.innerHTML = '';
+  powers.forEach(power => {
+    const card = createPowerCard(power, 'P1');
+    elements.p1PowerCards.appendChild(card);
+  });
+  
+  // Create cards for P2
+  elements.p2PowerCards.innerHTML = '';
+  powers.forEach(power => {
+    const card = createPowerCard(power, 'P2');
+    elements.p2PowerCards.appendChild(card);
+  });
+  
+  elements.confirmPowersBtn.addEventListener('click', confirmPowers);
+  
+  if (gameState.phase === 'powerSelect') {
+    elements.powerModal.classList.add('active');
+  }
+}
+
+function createPowerCard(power, player) {
+  const card = document.createElement('div');
+  card.className = 'power-card';
+  card.dataset.powerId = power.id;
+  card.dataset.player = player;
+  
+  card.innerHTML = `
+    <div class="power-card-title">${power.title}</div>
+    <div class="power-card-description">${power.description}</div>
+  `;
+  
+  card.addEventListener('click', () => selectPower(player, power.id, card));
+  
+  return card;
+}
+
+function selectPower(player, powerId, card) {
+  // Deselect previous selection for this player
+  const playerCards = player === 'P1' ? elements.p1PowerCards : elements.p2PowerCards;
+  playerCards.querySelectorAll('.power-card').forEach(c => c.classList.remove('selected'));
+  
+  // Select this card
+  card.classList.add('selected');
+  interaction.selectedPowers[player] = powerId;
+  
+  // Enable confirm button if both players selected
+  if (interaction.selectedPowers.P1 && interaction.selectedPowers.P2) {
+    elements.confirmPowersBtn.disabled = false;
+  }
+}
+
+function confirmPowers() {
+  if (!interaction.selectedPowers.P1 || !interaction.selectedPowers.P2) return;
+  
+  gameState.selectPower('P1', interaction.selectedPowers.P1);
+  gameState.selectPower('P2', interaction.selectedPowers.P2);
+  
+  elements.powerModal.classList.remove('active');
+  renderAll();
+}
 
 /* ------ UI helpers ------ */
 function updateFacingLabel() {
@@ -1096,6 +1310,15 @@ function refreshSidebar() {
   elements.scoreP1.textContent = gameState.scores.P1;
   elements.scoreP2.textContent = gameState.scores.P2;
   
+  // Show powers
+  if (gameState.powers.P1 && gameState.powers.P2) {
+    elements.powersDisplay.style.display = 'block';
+    elements.p1PowerLabel.textContent = SUPERPOWERS[gameState.powers.P1]?.title || '—';
+    elements.p2PowerLabel.textContent = SUPERPOWERS[gameState.powers.P2]?.title || '—';
+  } else {
+    elements.powersDisplay.style.display = 'none';
+  }
+  
   // Show AI thinking indicator
   const aiThinkingEl = document.getElementById('aiThinking');
   if (aiThinkingEl) {
@@ -1134,7 +1357,48 @@ function refreshSidebar() {
   // Update unit navigation buttons
   updateUnitNavigationButtons();
   
+  // Update special powers panel
+  updateSpecialPowersPanel();
+  
   renderLog();
+}
+
+function updateSpecialPowersPanel() {
+  if (gameState.phase !== 'main') {
+    elements.specialPowersPanel.style.display = 'none';
+    return;
+  }
+  
+  const player = gameState.currentPlayer;
+  let showPanel = false;
+  
+  // Double Standard power
+  if (elements.doubleStandardBtn) {
+    if (gameState.hasPower(player, 'doubleStandard') && gameState.canUsePower(player, 'doubleStandard')) {
+      elements.doubleStandardBtn.style.display = 'block';
+      elements.doubleStandardBtn.disabled = false;
+      showPanel = true;
+    } else {
+      elements.doubleStandardBtn.style.display = 'none';
+    }
+  }
+  
+  // Upset power
+  if (elements.upsetBtn) {
+    if (gameState.hasPower(player, 'upset') && gameState.canUsePower(player, 'upset')) {
+      elements.upsetBtn.style.display = 'block';
+      elements.upsetBtn.disabled = false;
+      showPanel = true;
+    } else if (gameState.hasPower(player, 'upset')) {
+      elements.upsetBtn.style.display = 'block';
+      elements.upsetBtn.disabled = true;
+      showPanel = true;
+    } else {
+      elements.upsetBtn.style.display = 'none';
+    }
+  }
+  
+  elements.specialPowersPanel.style.display = showPanel ? 'block' : 'none';
 }
 
 function updateUnitNavigationButtons() {
@@ -1201,6 +1465,10 @@ function canUseAction(action) {
   if (action === 'attack') {
     return hasAttackTargets(unit);
   }
+  // Artillery Generals cannot charge
+  if (action === 'charge' && unit.type === 'General' && gameState.hasPower(unit.owner, 'artillery')) {
+    return false;
+  }
   return true;
 }
 
@@ -1240,6 +1508,11 @@ function hasAttackTargets(unit) {
 }
 
 function getFrontTargets(unit) {
+  // Artillery power: General attacks at range 2-4 in front arc
+  if (unit.type === 'General' && gameState.hasPower(unit.owner, 'artillery')) {
+    return getArtilleryTargets(unit);
+  }
+  
   const arcs = [unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6];
   const targets = [];
   arcs.forEach((dir) => {
@@ -1252,6 +1525,37 @@ function getFrontTargets(unit) {
       targets.push({ unit: occupant, dir });
     }
   });
+  return targets;
+}
+
+function getArtilleryTargets(unit) {
+  const arcs = [unit.facing, (unit.facing + 1) % 6, (unit.facing + 5) % 6];
+  const targets = [];
+  
+  arcs.forEach((dir) => {
+    // Check range 2-4 in each arc direction
+    let currentCol = unit.col;
+    let currentRow = unit.row;
+    
+    for (let range = 1; range <= 4; range++) {
+      const next = Pathfinder.forwardPosition(currentCol, currentRow, dir);
+      if (!next) break;
+      currentCol = next.col;
+      currentRow = next.row;
+      
+      // Artillery can only attack at range 2-4
+      if (range >= 2) {
+        const occupantId = gameState.occupancy.get(makeKey(currentCol, currentRow));
+        if (occupantId) {
+          const occupant = gameState.getUnitById(occupantId);
+          if (occupant && occupant.owner !== unit.owner && occupant.alive) {
+            targets.push({ unit: occupant, dir, range });
+          }
+        }
+      }
+    }
+  });
+  
   return targets;
 }
 
@@ -1362,7 +1666,12 @@ elements.resetBtn.addEventListener('click', () => {
   gameState.reset();
   movementCache.clear();
   interaction.selectedReserve = null;
+  interaction.selectedPowers = { P1: null, P2: null };
   setSelectedUnit(null);
+  elements.confirmPowersBtn.disabled = true;
+  elements.p1PowerCards.querySelectorAll('.power-card').forEach(c => c.classList.remove('selected'));
+  elements.p2PowerCards.querySelectorAll('.power-card').forEach(c => c.classList.remove('selected'));
+  elements.powerModal.classList.add('active');
 });
 
 if (elements.aiToggle) {
@@ -1372,6 +1681,66 @@ if (elements.aiToggle) {
       HexAI.makeMove(gameState);
     }
   });
+}
+
+// Special power button handlers
+if (elements.doubleStandardBtn) {
+  elements.doubleStandardBtn.addEventListener('click', () => {
+    useDoubleStandard();
+  });
+}
+
+if (elements.upsetBtn) {
+  elements.upsetBtn.addEventListener('click', () => {
+    useUpset();
+  });
+}
+
+function useDoubleStandard() {
+  const player = gameState.currentPlayer;
+  if (!gameState.canUsePower(player, 'doubleStandard')) return;
+  
+  const standardUnits = gameState.unitsFor(player).filter(u => u.type === 'Standard' && u.activatedRound);
+  
+  if (standardUnits.length === 0) {
+    alert('No activated Standard units to re-activate.');
+    return;
+  }
+  
+  // Let player pick which Standard to re-activate
+  const unitLabels = standardUnits.map(u => u.label).join('\n');
+  const choice = prompt(`Select Standard unit to re-activate:\n${standardUnits.map((u, i) => `${i + 1}. ${u.label}`).join('\n')}\n\nEnter number:`);
+  
+  if (!choice) return;
+  const index = parseInt(choice) - 1;
+  if (index < 0 || index >= standardUnits.length) {
+    alert('Invalid selection.');
+    return;
+  }
+  
+  const unit = standardUnits[index];
+  unit.activatedRound = false;
+  unit.performedAction = null;
+  gameState.usePower(player, 'doubleStandard');
+  gameState.logEvent(`${player} used Double Standard to re-activate ${unit.label}.`);
+  setSelectedUnit(unit);
+  renderAll();
+}
+
+function useUpset() {
+  const player = gameState.currentPlayer;
+  if (!gameState.canUsePower(player, 'upset')) return;
+  
+  const opponent = player === 'P1' ? 'P2' : 'P1';
+  gameState.usePower(player, 'upset');
+  gameState.logEvent(`${player} used Upset! ${opponent} must skip their next turn.`);
+  
+  // Skip the opponent's next turn
+  gameState.currentPlayer = player;
+  gameState.resetTurnPowers(player);
+  
+  alert(`${opponent} will skip their next turn!`);
+  renderAll();
 }
 
 function handleAction(action) {
@@ -1402,12 +1771,29 @@ function handleAction(action) {
   }
 
   if (action === 'move' || action === 'charge') {
+    // Artillery Generals cannot charge
+    if (action === 'charge' && unit.type === 'General' && gameState.hasPower(unit.owner, 'artillery')) {
+      alert('Artillery Generals cannot charge.');
+      return;
+    }
     beginMovementAction(unit, action);
   }
 }
 
 function applyHoldAction(unit) {
   const desiredFacing = currentFacingValue;
+  
+  // Drunk General: Can rotate to any direction without limit
+  if (unit.type === 'General' && gameState.hasPower(unit.owner, 'drunkGeneral')) {
+    unit.facing = desiredFacing;
+    gameState.logEvent(`${unit.label} holds position and rotates to ${desiredFacing} (Drunk General).`);
+    warmMovementCache(unit);
+    gameState.finishActivation(unit);
+    setSelectedUnit(null);
+    renderAll();
+    return;
+  }
+  
   const allowed = unit.stats.facingChanges;
   const needed = rotationSteps(unit.facing, desiredFacing);
   if (needed > allowed) {
@@ -1487,6 +1873,37 @@ function concludeMove(unit, destinationNode) {
 }
 
 function resolveAttack(attacker, defender, { stationaryBonus = false } = {}) {
+  // First Strike: Defender strikes first if conditions are met
+  let firstStrikeUsed = false;
+  if (shouldUseFirstStrike(defender, attacker)) {
+    gameState.logEvent(`${defender.label} uses First Strike!`);
+    gameState.usePower(defender.owner, 'firstStrike');
+    firstStrikeUsed = true;
+    
+    // Defender attacks first
+    const defenderAV = defender.stats.attack - attacker.stats.defense;
+    const defenderArcBonus = computeArcBonus(defender, attacker);
+    const defenderAllyBonus = adjacentAllyBonus(defender, attacker);
+    const defenderBonus = defenderArcBonus + defenderAllyBonus;
+    const defenderChance = clamp(65 + defenderAV * 5 + defenderBonus, 5, 130);
+    const defenderRoll = Math.random() * 100;
+    
+    if (defenderChance > 100) {
+      gameState.processDamage(defender, attacker, 2);
+    } else if (defenderRoll <= defenderChance) {
+      gameState.processDamage(defender, attacker, 1);
+    } else {
+      gameState.logEvent(`${defender.label} missed with First Strike (${defenderChance.toFixed(0)}% vs roll ${defenderRoll.toFixed(1)}).`);
+    }
+    
+    // Check if attacker is still alive
+    if (!attacker.alive) {
+      gameState.logEvent(`${attacker.label} was defeated by First Strike before attacking!`);
+      return;
+    }
+  }
+  
+  // Normal attack proceeds
   const AV = attacker.stats.attack - defender.stats.defense;
   let bonus = 0;
   if (stationaryBonus) bonus += 2;
@@ -1502,6 +1919,24 @@ function resolveAttack(attacker, defender, { stationaryBonus = false } = {}) {
   } else {
     gameState.logEvent(`${attacker.label} missed (${chance.toFixed(0)}% vs roll ${hitRoll.toFixed(1)}).`);
   }
+}
+
+function shouldUseFirstStrike(defender, attacker) {
+  // Must have First Strike power and not used this turn
+  if (!gameState.canUsePower(defender.owner, 'firstStrike')) {
+    return false;
+  }
+  
+  // Defender must be a Standard unit
+  if (defender.type !== 'Standard') {
+    return false;
+  }
+  
+  // Attacker must be in contact (adjacent hex)
+  const neighbors = neighborsOf(defender.col, defender.row);
+  const isAdjacent = neighbors.some(n => n.col === attacker.col && n.row === attacker.row);
+  
+  return isAdjacent;
 }
 
 function promptChargeAttack(unit, targets) {

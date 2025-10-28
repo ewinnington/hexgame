@@ -33,6 +33,10 @@
         <div class="phase-line"><strong>Stage:</strong> <span id="phaseLabel">Setup</span></div>
         <div class="phase-line"><strong>Active player:</strong> <span id="activePlayerLabel">P1</span> <span id="aiThinking" class="ai-thinking-indicator" style="display: none;">🤖 Thinking...</span></div>
         <div class="phase-line"><strong>Round:</strong> <span id="roundLabel">–</span> / 5</div>
+        <div id="powersDisplay" style="margin-top: 0.75rem; display: none;">
+          <div class="phase-line"><strong>P1 Power:</strong> <span id="p1PowerLabel">—</span></div>
+          <div class="phase-line"><strong>P2 Power:</strong> <span id="p2PowerLabel">—</span></div>
+        </div>
       </div>
 
       <div class="panel" id="unitSelectionPanel">
@@ -76,6 +80,11 @@
           <button data-action="charge">Charge</button>
         </div>
         <button id="endActivationBtn" class="secondary">End Activation</button>
+        <div id="specialPowersPanel" class="special-powers-panel" style="display: none;">
+          <h3>Special Powers</h3>
+          <button id="doubleStandardBtn" class="power-btn" style="display: none;">Re-activate Standard</button>
+          <button id="upsetBtn" class="power-btn" style="display: none;">Upset (Skip Enemy Turn)</button>
+        </div>
       </div>
 
       <div class="panel" id="scorePanel">
@@ -105,6 +114,23 @@
       </details>
     </section>
   </main>
+
+  <div id="powerSelectModal" class="power-modal">
+    <div class="power-modal-content">
+      <h2>Select Superpowers</h2>
+      <div class="power-selection-container">
+        <div class="power-player-section">
+          <h3>Player 1</h3>
+          <div id="p1PowerCards" class="power-cards"></div>
+        </div>
+        <div class="power-player-section">
+          <h3>Player 2</h3>
+          <div id="p2PowerCards" class="power-cards"></div>
+        </div>
+      </div>
+      <button id="confirmPowersBtn" class="power-confirm-btn" disabled>Start Game</button>
+    </div>
+  </div>
 
   <script src="game.js" type="module"></script>
 </body>
